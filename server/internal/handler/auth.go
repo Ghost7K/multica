@@ -548,9 +548,10 @@ type googleTokenResponse struct {
 }
 
 type googleUserInfo struct {
-	Email   string `json:"email"`
-	Name    string `json:"name"`
-	Picture string `json:"picture"`
+	Email         string `json:"email"`
+	Name          string `json:"name"`
+	Picture       string `json:"picture"`
+	EmailVerified *bool  `json:"email_verified"`
 }
 
 func writeGoogleLoginActionableError(w http.ResponseWriter, err error) bool {
@@ -595,8 +596,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	clientID := os.Getenv("GOOGLE_CLIENT_ID")
-	clientSecret := os.Getenv("GOOGLE_CLIENT_SECRET")
+	clientID, clientSecret := oauthClientCredentials()
 	if clientID == "" || clientSecret == "" {
 		writeFeatureDisabled(w, "google_login_not_configured", "Google login is not configured")
 		return
@@ -604,7 +604,14 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 
 	redirectURI := req.RedirectURI
 	if redirectURI == "" {
-		redirectURI = os.Getenv("GOOGLE_REDIRECT_URI")
+		redirectURI = oauthRedirectURI()
+	}
+
+	endpoints, err := resolveOAuthEndpoints(r.Context(), h.googleHTTPClient())
+	if err != nil {
+		slog.Error("oauth provider discovery failed", "error", err)
+		writeError(w, http.StatusBadGateway, "sign-in provider unavailable")
+		return
 	}
 
 	// Exchange authorization code for tokens.
@@ -615,7 +622,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		"redirect_uri":  {redirectURI},
 		"grant_type":    {"authorization_code"},
 	}
-	tokenReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, "https://oauth2.googleapis.com/token", strings.NewReader(tokenForm.Encode()))
+	tokenReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoints.Token, strings.NewReader(tokenForm.Encode()))
 	if err != nil {
 		slog.Error("failed to create google token request", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -664,7 +671,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Fetch user info from Google.
-	userInfoReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "https://www.googleapis.com/oauth2/v2/userinfo", nil)
+	userInfoReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoints.UserInfo, nil)
 	if err != nil {
 		slog.Error("failed to create userinfo request", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -704,6 +711,11 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 	email := strings.ToLower(strings.TrimSpace(gUser.Email))
 	if email == "" {
 		writeErrorCode(w, http.StatusBadRequest, googleLoginCodeAccountWithoutEmail, "Google did not provide an email address for this sign-in")
+		return
+	}
+
+	if endpoints.Generic && (gUser.EmailVerified == nil || !*gUser.EmailVerified) {
+		writeErrorCode(w, http.StatusForbidden, googleLoginCodeEmailNotAllowed, "the sign-in provider did not confirm this email address")
 		return
 	}
 

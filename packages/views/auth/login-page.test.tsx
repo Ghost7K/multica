@@ -413,6 +413,37 @@ describe("LoginPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("sends an OpenID Connect sign-in to the issuer's authorization endpoint", async () => {
+    const user = userEvent.setup();
+    const original = window.location;
+    const assigned: string[] = [];
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...original, set href(v: string) { assigned.push(v); } },
+    });
+    try {
+      render(
+        <LoginPage
+          onSuccess={onSuccess}
+          google={{
+            clientId: "multica",
+            redirectUri: "http://localhost/cb",
+            authorizeUrl: "https://sso.example.com/realms/x/protocol/openid-connect/auth",
+            providerName: "Example SSO",
+          }}
+        />,
+      );
+      await user.click(screen.getByRole("button", { name: /continue with example sso/i }));
+      expect(assigned).toHaveLength(1);
+      const url = new URL(assigned[0]!);
+      expect(url.origin + url.pathname).toBe("https://sso.example.com/realms/x/protocol/openid-connect/auth");
+      expect(url.searchParams.get("client_id")).toBe("multica");
+      expect(url.searchParams.get("prompt")).toBeNull();
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: original });
+    }
+  });
+
   it("hides Google OAuth button when google prop omitted", () => {
     renderWithI18n(<LoginPage onSuccess={onSuccess} />);
     expect(

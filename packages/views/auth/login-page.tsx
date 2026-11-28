@@ -32,6 +32,10 @@ interface GoogleAuthConfig {
   redirectUri: string;
   /** Opaque state passed through Google OAuth (e.g. "platform:desktop"). */
   state?: string;
+  /** Authorization endpoint of a generic OpenID Connect issuer; omit for Google. */
+  authorizeUrl?: string;
+  /** Button label for the OpenID Connect issuer, e.g. the company SSO. */
+  providerName?: string;
 }
 
 interface CliCallbackConfig {
@@ -286,12 +290,15 @@ export function LoginPage({
       redirect_uri: google.redirectUri,
       response_type: "code",
       scope: "openid email profile",
-      access_type: "offline",
-      prompt: "select_account",
     });
+    if (!google.authorizeUrl) {
+      params.set("access_type", "offline");
+      params.set("prompt", "select_account");
+    }
     if (google.state) params.set("state", google.state);
+    const authorizeUrl = google.authorizeUrl || "https://accounts.google.com/o/oauth2/v2/auth";
     // eslint-disable-next-line no-restricted-syntax -- web OAuth redirect; Desktop passes onGoogleLogin and returns above
-    window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
+    window.location.href = `${authorizeUrl}?${params}`;
   };
 
   // CLI confirm step
@@ -469,6 +476,7 @@ export function LoginPage({
               onClick={handleGoogleLogin}
               disabled={loading}
             >
+              {!google?.providerName && (
               <svg className="mr-2 h-4 w-4" viewBox="0 0 24 24">
                 <path
                   d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"
@@ -487,7 +495,10 @@ export function LoginPage({
                   fill="#EA4335"
                 />
               </svg>
-              {t(($) => $.signin.google)}
+              )}
+              {google?.providerName
+                ? t(($) => $.signin.sso, { provider: google.providerName })
+                : t(($) => $.signin.google)}
             </Button>
           )}
           {extra && <div className="w-full pt-1 text-center">{extra}</div>}

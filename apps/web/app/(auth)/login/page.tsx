@@ -62,6 +62,8 @@ function LoginPageContent() {
   const qc = useQueryClient();
   const { t } = useT("auth");
   const googleClientId = useConfigStore((state) => state.googleClientId);
+  const oidcAuthorizeUrl = useConfigStore((state) => state.oidcAuthorizeUrl);
+  const oidcProviderName = useConfigStore((state) => state.oidcProviderName);
   const user = useAuthStore((s) => s.user);
   const isLoading = useAuthStore((s) => s.isLoading);
   const searchParams = useSearchParams();
@@ -228,6 +230,8 @@ function LoginPageContent() {
               clientId: googleClientId,
               redirectUri: `${window.location.origin}/auth/callback`,
               state: googleState,
+              authorizeUrl: oidcAuthorizeUrl || undefined,
+              providerName: oidcProviderName || undefined,
             }
           : undefined
       }

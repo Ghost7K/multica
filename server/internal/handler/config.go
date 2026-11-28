@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,6 +30,11 @@ type AppConfig struct {
 	// toggle signup or wire Google OAuth.
 	AllowSignup    bool   `json:"allow_signup"`
 	GoogleClientID string `json:"google_client_id,omitempty"`
+	// OIDCAuthorizeURL and OIDCProviderName are set when sign-in goes through
+	// a generic OpenID Connect issuer (OIDC_ISSUER) instead of Google; the
+	// web app then sends the browser to this authorization endpoint.
+	OIDCAuthorizeURL string `json:"oidc_authorize_url,omitempty"`
+	OIDCProviderName string `json:"oidc_provider_name,omitempty"`
 	// WorkspaceCreationDisabled mirrors the server-side
 	// DISABLE_WORKSPACE_CREATION env var so the UI can hide every
 	// "Create workspace" affordance on self-hosted instances. Omitted
@@ -140,7 +146,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		CommentDeleteKeepRepliesSupported:  true,
 		IssueBatchOpsSupported:             true,
 		AllowSignup:                        os.Getenv("ALLOW_SIGNUP") != "false",
-		GoogleClientID:                     os.Getenv("GOOGLE_CLIENT_ID"),
+		GoogleClientID:                     oauthClientIDForConfig(),
 		WorkspaceCreationDisabled:          os.Getenv("DISABLE_WORKSPACE_CREATION") == "true",
 	}
 	if h.Storage != nil {
@@ -150,6 +156,15 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	config.CdnSigned = h.CFSigner != nil
 	if _, local := h.Storage.(*storage.LocalStorage); local {
 		config.CdnSigned = true
+	}
+	if oidcIssuer() != "" && config.GoogleClientID != "" {
+		if ep, err := resolveOAuthEndpoints(r.Context(), googleOAuthClient); err == nil {
+			config.OIDCAuthorizeURL = ep.Authorize
+			config.OIDCProviderName = oidcProviderName()
+		} else {
+			slog.Warn("oidc discovery for public config failed", "error", err)
+			config.GoogleClientID = ""
+		}
 	}
 	config.DaemonServerURL, config.DaemonAppURL = daemonSetupURLsFromEnv()
 	config.DaemonSetupTarget = "self_host"
