@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
@@ -35,10 +36,38 @@ type AccessAllowlist struct {
 	emails  map[string]struct{}
 	domains map[string]struct{}
 	lookup  UserEmailLookup
+	staff   StaffLookup
 
 	// Account emails are never updated and the list only changes on restart,
 	// so a user's decision is fixed for the life of the process.
 	decisions sync.Map // userID -> bool
+
+	staffDecisions sync.Map // userID -> staffDecision
+}
+
+// StaffLookup reports whether the identity provider admitted the user at their
+// last OIDC sign-in (OIDC_STAFF_CLAIM / OIDC_STAFF_VALUES). It is consulted
+// only for users the email list does not already admit.
+type StaffLookup func(ctx context.Context, userID string) (bool, error)
+
+// staffDecisionTTL bounds how long a staff decision is reused. Unlike email
+// decisions it can change at runtime (the next OIDC sign-in sets or clears
+// it, possibly on another replica), so it is never cached for the process
+// lifetime.
+var staffDecisionTTL = 30 * time.Second
+
+type staffDecision struct {
+	allowed bool
+	at      time.Time
+}
+
+// SetStaffLookup lets users flagged by the OIDC staff claim pass the gate in
+// addition to the email list. A nil lookup (the default) disables the path. It
+// must be called before the list serves requests.
+func (a *AccessAllowlist) SetStaffLookup(lookup StaffLookup) {
+	if a != nil {
+		a.staff = lookup
+	}
 }
 
 // ParseAccessAllowlist parses a comma-separated list. An empty list returns
@@ -130,7 +159,7 @@ func (a *AccessAllowlist) checkUser(ctx context.Context, userID, email string) e
 		if a.AllowsEmail(email) {
 			return nil
 		}
-		return ErrAccessNotAllowed
+		return a.checkStaff(ctx, userID)
 	}
 	userID = strings.ToLower(strings.TrimSpace(userID))
 	if userID == "" {
@@ -140,10 +169,10 @@ func (a *AccessAllowlist) checkUser(ctx context.Context, userID, email string) e
 		if allowed.(bool) {
 			return nil
 		}
-		return ErrAccessNotAllowed
+		return a.checkStaff(ctx, userID)
 	}
 	if a.lookup == nil {
-		return ErrAccessNotAllowed
+		return a.checkStaff(ctx, userID)
 	}
 	resolved, err := a.lookup(ctx, userID)
 	if err != nil {
@@ -151,6 +180,32 @@ func (a *AccessAllowlist) checkUser(ctx context.Context, userID, email string) e
 	}
 	allowed := a.AllowsEmail(resolved)
 	a.decisions.Store(userID, allowed)
+	if allowed {
+		return nil
+	}
+	return a.checkStaff(ctx, userID)
+}
+
+// checkStaff admits a user the email list refused when the OIDC staff flag is
+// set. Lookup failures are returned, not cached.
+func (a *AccessAllowlist) checkStaff(ctx context.Context, userID string) error {
+	userID = strings.ToLower(strings.TrimSpace(userID))
+	if a.staff == nil || userID == "" {
+		return ErrAccessNotAllowed
+	}
+	if d, ok := a.staffDecisions.Load(userID); ok {
+		if d := d.(staffDecision); time.Since(d.at) < staffDecisionTTL {
+			if d.allowed {
+				return nil
+			}
+			return ErrAccessNotAllowed
+		}
+	}
+	allowed, err := a.staff(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("resolve oidc staff status for access allowlist: %w", err)
+	}
+	a.staffDecisions.Store(userID, staffDecision{allowed: allowed, at: time.Now()})
 	if allowed {
 		return nil
 	}

@@ -173,3 +173,105 @@ func TestCheckAccountAccess(t *testing.T) {
 		t.Fatalf("lookup failure must surface, got %v", err)
 	}
 }
+
+func TestCheckUserAccessStaff(t *testing.T) {
+	t.Cleanup(func() { SetAccessAllowlist(nil) })
+	ctx := context.Background()
+
+	staff := map[string]bool{"staff-user": true}
+	calls := map[string]int{}
+	failing := false
+	newList := func(withStaff bool) *AccessAllowlist {
+		a, err := ParseAccessAllowlist("*@devv.ai", func(_ context.Context, userID string) (string, error) {
+			return "member@other.com", nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if withStaff {
+			a.SetStaffLookup(func(_ context.Context, userID string) (bool, error) {
+				calls[userID]++
+				if failing {
+					return false, errors.New("db down")
+				}
+				return staff[userID], nil
+			})
+		}
+		return a
+	}
+
+	t.Run("staff passes with and without an email claim", func(t *testing.T) {
+		SetAccessAllowlist(newList(true))
+		if err := CheckUserAccess(ctx, "staff-user", "boss@other.com"); err != nil {
+			t.Fatalf("staff with email claim: %v", err)
+		}
+		if err := CheckUserAccess(ctx, "staff-user", ""); err != nil {
+			t.Fatalf("staff by user id: %v", err)
+		}
+		if err := CheckAccountAccess(ctx, "staff-user", ""); err != nil {
+			t.Fatalf("staff through CheckAccountAccess: %v", err)
+		}
+	})
+
+	t.Run("non-staff is still refused", func(t *testing.T) {
+		SetAccessAllowlist(newList(true))
+		if err := CheckUserAccess(ctx, "other-user", "x@other.com"); !errors.Is(err, ErrAccessNotAllowed) {
+			t.Fatalf("got %v", err)
+		}
+		if err := CheckUserAccess(ctx, "other-user", ""); !errors.Is(err, ErrAccessNotAllowed) {
+			t.Fatalf("got %v", err)
+		}
+	})
+
+	t.Run("listed users never hit the staff lookup", func(t *testing.T) {
+		SetAccessAllowlist(newList(true))
+		before := calls["listed"]
+		if err := CheckUserAccess(ctx, "listed", "a@devv.ai"); err != nil {
+			t.Fatal(err)
+		}
+		if calls["listed"] != before {
+			t.Fatal("staff lookup must only run for users the list refuses")
+		}
+	})
+
+	t.Run("without a staff lookup nothing changes", func(t *testing.T) {
+		SetAccessAllowlist(newList(false))
+		if err := CheckUserAccess(ctx, "staff-user", "boss@other.com"); !errors.Is(err, ErrAccessNotAllowed) {
+			t.Fatalf("got %v", err)
+		}
+		if err := CheckUserAccess(ctx, "staff-user", ""); !errors.Is(err, ErrAccessNotAllowed) {
+			t.Fatalf("got %v", err)
+		}
+	})
+
+	t.Run("revoked status takes effect after the cache window", func(t *testing.T) {
+		old := staffDecisionTTL
+		t.Cleanup(func() { staffDecisionTTL = old })
+		SetAccessAllowlist(newList(true))
+		if err := CheckUserAccess(ctx, "staff-user", ""); err != nil {
+			t.Fatal(err)
+		}
+		staff["staff-user"] = false
+		t.Cleanup(func() { staff["staff-user"] = true })
+		if err := CheckUserAccess(ctx, "staff-user", ""); err != nil {
+			t.Fatal("decision must be reused within the window")
+		}
+		staffDecisionTTL = 0
+		if err := CheckUserAccess(ctx, "staff-user", ""); !errors.Is(err, ErrAccessNotAllowed) {
+			t.Fatalf("revoked staff must be refused, got %v", err)
+		}
+	})
+
+	t.Run("lookup failures surface and are not cached", func(t *testing.T) {
+		SetAccessAllowlist(newList(true))
+		failing = true
+		err := CheckUserAccess(ctx, "staff-user", "")
+		if err == nil || errors.Is(err, ErrAccessNotAllowed) {
+			t.Fatalf("want a lookup error, got %v", err)
+		}
+		failing = false
+		if err := CheckUserAccess(ctx, "staff-user", ""); err != nil {
+			t.Fatalf("failure must not be cached: %v", err)
+		}
+	})
+}

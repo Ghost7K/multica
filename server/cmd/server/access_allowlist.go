@@ -28,3 +28,16 @@ func accessAllowlistEmailLookup(queries *db.Queries) auth.UserEmailLookup {
 		return user.Email, nil
 	}
 }
+
+// accessAllowlistStaffLookup reads the OIDC staff flag the sign-in handler
+// maintains in user_oidc_staff. It is wired only when OIDC_STAFF_CLAIM and
+// OIDC_STAFF_VALUES are both set, so without them the table is never consulted.
+func accessAllowlistStaffLookup(queries *db.Queries) auth.StaffLookup {
+	return func(ctx context.Context, userID string) (bool, error) {
+		id, err := util.ParseUUID(userID)
+		if err != nil {
+			return false, nil
+		}
+		return queries.IsUserOIDCStaff(ctx, id)
+	}
+}

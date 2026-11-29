@@ -201,10 +201,17 @@ func (h *Handler) issueJWT(user db.User) (string, error) {
 // event fires on that edge, covering both the verification-code and Google
 // OAuth entry points.
 func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.User, isNew bool, err error) {
+	return h.findOrCreateUserAs(ctx, email, false)
+}
+
+// findOrCreateUserAs is findOrCreateUser with an OIDC staff override: a staff
+// user skips ACCESS_ALLOWED_EMAILS and every signup restriction. Only the OIDC
+// sign-in passes staff=true.
+func (h *Handler) findOrCreateUserAs(ctx context.Context, email string, staff bool) (user db.User, isNew bool, err error) {
 	if auth.IsTemporarilyDisabledUserEmail(email) {
 		return db.User{}, false, auth.ErrTemporarilyDisabledUser
 	}
-	if !auth.IsEmailAccessAllowed(email) {
+	if !staff && !auth.IsEmailAccessAllowed(email) {
 		return db.User{}, false, ErrEmailNotAllowed
 	}
 
@@ -217,8 +224,10 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 		return db.User{}, false, auth.ErrTemporarilyDisabledUser
 	}
 
-	if err := h.checkSignupAllowed(ctx, email, isNew); err != nil {
-		return db.User{}, false, err
+	if !staff {
+		if err := h.checkSignupAllowed(ctx, email, isNew); err != nil {
+			return db.User{}, false, err
+		}
 	}
 
 	if !isNew {
@@ -698,8 +707,13 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	userInfoBody, err := io.ReadAll(io.LimitReader(userInfoResp.Body, 1<<20))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed to parse Google user info")
+		return
+	}
 	var gUser *googleUserInfo
-	if err := json.NewDecoder(userInfoResp.Body).Decode(&gUser); err != nil {
+	if err := json.Unmarshal(userInfoBody, &gUser); err != nil {
 		writeError(w, http.StatusBadGateway, "failed to parse Google user info")
 		return
 	}
@@ -724,7 +738,24 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, isNew, err := h.findOrCreateUser(r.Context(), email)
+	// OIDC staff admission: the flag is recomputed on every sign-in, so a role
+	// removed at the provider is dropped here and the account is refused again.
+	staffMode := endpoints.Generic && OIDCStaffConfigured()
+	staff := false
+	if staffMode {
+		var userinfoClaims map[string]any
+		_ = json.Unmarshal(userInfoBody, &userinfoClaims)
+		staff = isOIDCStaff(idTokenClaims(gToken.IDToken), userinfoClaims)
+		if !staff {
+			if err := h.Queries.DeleteUserOIDCStaffByEmail(r.Context(), email); err != nil {
+				slog.Error("failed to clear oidc staff status", "error", err, "email", email)
+				writeError(w, http.StatusInternalServerError, "failed to update sign-in status")
+				return
+			}
+		}
+	}
+
+	user, isNew, err := h.findOrCreateUserAs(r.Context(), email, staff)
 	if err != nil {
 		if writeGoogleLoginActionableError(w, err) {
 			return
@@ -732,6 +763,13 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("login user lookup or creation failed", append(logger.RequestAttrs(r), "error", err, "email", email)...)
 		writeError(w, http.StatusInternalServerError, "failed to create user")
 		return
+	}
+	if staff {
+		if err := h.Queries.UpsertUserOIDCStaff(r.Context(), user.ID); err != nil {
+			slog.Error("failed to record oidc staff status", "error", err, "user_id", uuidToString(user.ID))
+			writeError(w, http.StatusInternalServerError, "failed to update sign-in status")
+			return
+		}
 	}
 	if isNew {
 		evt := analytics.Signup(uuidToString(user.ID), user.Email, signupSourceFromRequest(r))

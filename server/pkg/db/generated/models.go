@@ -2200,6 +2200,11 @@ type UserComposioConnection struct {
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
 }
 
+type UserOidcStaff struct {
+	UserID    pgtype.UUID        `json:"user_id"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
 type VcsCommitStatus struct {
 	ConnectionID pgtype.UUID        `json:"connection_id"`
 	Sha          string             `json:"sha"`

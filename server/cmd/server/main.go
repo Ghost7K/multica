@@ -691,6 +691,9 @@ func main() {
 		slog.Error("invalid ACCESS_ALLOWED_EMAILS", "error", err)
 		os.Exit(1)
 	}
+	if handler.OIDCStaffConfigured() {
+		accessAllowlist.SetStaffLookup(accessAllowlistStaffLookup(queries))
+	}
 	auth.SetAccessAllowlist(accessAllowlist)
 
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
