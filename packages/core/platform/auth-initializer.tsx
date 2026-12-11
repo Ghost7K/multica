@@ -62,6 +62,7 @@ export function AuthInitializer({
     if (configLoadedRef.current) return Promise.resolve(true);
     if (configRequestRef.current) return configRequestRef.current;
 
+    configStore.getState().setConfigStatus("loading");
     configStore.getState().setDaemonConfigStatus("loading");
     const request = getApi()
       .getConfig()
@@ -79,6 +80,8 @@ export function AuthInitializer({
           googleClientId: cfg.google_client_id,
           oidcAuthorizeUrl: cfg.oidc_authorize_url,
           oidcProviderName: cfg.oidc_provider_name,
+          // Explicit self-host opt-in; absent/false keeps CLI callbacks loopback-only.
+          allowPrivateCliCallback: cfg.allow_private_cli_callback === true,
           // Old servers omit this field — treat that as "creation allowed"
           // (the managed-cloud default) rather than blocking the UI.
           workspaceCreationDisabled: cfg.workspace_creation_disabled === true,
@@ -139,9 +142,11 @@ export function AuthInitializer({
           });
         }
         configLoadedRef.current = true;
+        configStore.getState().setConfigStatus("ready");
         return true;
       })
       .catch(() => {
+        configStore.getState().setConfigStatus("error");
         configStore.getState().setDaemonConfigStatus("error");
         return false;
       })
