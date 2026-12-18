@@ -19,9 +19,8 @@ COPY packages/views/package.json packages/views/
 COPY packages/core/package.json packages/core/
 COPY packages/ui/package.json packages/ui/
 
-RUN corepack enable && \
-    PNPM_VERSION="$(node -p 'require("./package.json").packageManager')" && \
-    corepack prepare "$PNPM_VERSION" --activate
+RUN PNPM_VERSION="$(node -p 'require("./package.json").packageManager')" && \
+    npm install -g --no-fund --no-audit "$PNPM_VERSION"  # Node 26 bringt kein corepack mehr mit
 # The pnpm store lives in a BuildKit cache mount, so a lockfile change only
 # downloads the new packages. pnpm copies files into node_modules when the store
 # is on a different filesystem, so the image does not depend on the store.

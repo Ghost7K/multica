@@ -22,9 +22,8 @@ COPY packages/ee/package.json packages/ee/
 COPY packages/tsconfig/package.json packages/tsconfig/
 COPY packages/eslint-config/package.json packages/eslint-config/
 
-RUN corepack enable && \
-    PNPM_VERSION="$(node -p 'require("./package.json").packageManager')" && \
-    corepack prepare "$PNPM_VERSION" --activate
+RUN PNPM_VERSION="$(node -p 'require("./package.json").packageManager')" && \
+    npm install -g --no-fund --no-audit "$PNPM_VERSION"  # Node 26 bringt kein corepack mehr mit
 RUN pnpm install --frozen-lockfile
 
 # --- Build ---
@@ -35,9 +34,8 @@ WORKDIR /app
 # Activate the same pnpm version declared by the repository before the
 # offline frozen install validates package-manager metadata in pnpm-lock.yaml.
 COPY package.json ./
-RUN corepack enable && \
-    PNPM_VERSION="$(node -p 'require("./package.json").packageManager')" && \
-    corepack prepare "$PNPM_VERSION" --activate
+RUN PNPM_VERSION="$(node -p 'require("./package.json").packageManager')" && \
+    npm install -g --no-fund --no-audit "$PNPM_VERSION"  # Node 26 bringt kein corepack mehr mit
 
 # Copy installed dependencies (preserves pnpm symlink structure)
 COPY --from=deps /app ./
