@@ -1,3 +1,4 @@
+# Paketnamen multica-bitblade-*: die alten Pakete multica-backend/-web wurden von Hand hochgeladen und sind nicht ans Repo angebunden (GITHUB_TOKEN darf nicht schreiben).
 name: Bitblade-Images
 
 on:
@@ -96,8 +97,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ghcr.io/ghost7k/multica-backend:${{ env.RELEASE_TAG }}
-            ghcr.io/ghost7k/multica-backend:sha-${{ steps.vars.outputs.short }}
+            ghcr.io/ghost7k/multica-bitblade-backend:${{ env.RELEASE_TAG }}
+            ghcr.io/ghost7k/multica-bitblade-backend:sha-${{ steps.vars.outputs.short }}
           build-args: |
             VERSION=${{ env.RELEASE_TAG }}
             COMMIT=${{ github.sha }}
@@ -114,8 +115,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ghcr.io/ghost7k/multica-web:${{ env.RELEASE_TAG }}
-            ghcr.io/ghost7k/multica-web:sha-${{ steps.vars.outputs.short }}
+            ghcr.io/ghost7k/multica-bitblade-web:${{ env.RELEASE_TAG }}
+            ghcr.io/ghost7k/multica-bitblade-web:sha-${{ steps.vars.outputs.short }}
           build-args: |
             REMOTE_API_URL=http://backend:8080
             NEXT_PUBLIC_APP_VERSION=${{ env.RELEASE_TAG }}
@@ -128,6 +129,6 @@ jobs:
           echo "multica-web     ${{ env.RELEASE_TAG }} sha-${{ steps.vars.outputs.short }} ${{ steps.web.outputs.digest }}"
           {
             echo "### Images"
-            echo "- ghcr.io/ghost7k/multica-backend:${{ env.RELEASE_TAG }} / sha-${{ steps.vars.outputs.short }} @ ${{ steps.backend.outputs.digest }}"
-            echo "- ghcr.io/ghost7k/multica-web:${{ env.RELEASE_TAG }} / sha-${{ steps.vars.outputs.short }} @ ${{ steps.web.outputs.digest }}"
+            echo "- ghcr.io/ghost7k/multica-bitblade-backend:${{ env.RELEASE_TAG }} / sha-${{ steps.vars.outputs.short }} @ ${{ steps.backend.outputs.digest }}"
+            echo "- ghcr.io/ghost7k/multica-bitblade-web:${{ env.RELEASE_TAG }} / sha-${{ steps.vars.outputs.short }} @ ${{ steps.web.outputs.digest }}"
           } >> "$GITHUB_STEP_SUMMARY"
