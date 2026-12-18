@@ -1,0 +1,133 @@
+name: Bitblade-Images
+
+on:
+  push:
+    branches: ["bitblade/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: bitblade-images-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RELEASE_TAG: v0.16.1-bitblade1
+
+jobs:
+  pruefen:
+    name: pruefen
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      postgres:
+        # Im Cluster läuft Postgres 17 (multica-db); das Image bringt pgvector mit,
+        # das die Migrationen als Option nutzen.
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: multica
+          POSTGRES_USER: multica
+          POSTGRES_PASSWORD: multica
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U multica -d multica"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://multica:multica@localhost:5432/multica?sslmode=disable
+      APP_ENV: test
+      GOFLAGS: -count=1
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: server/go.sum
+
+      - name: Migrationen anwenden
+        run: cd server && go run ./cmd/migrate up
+
+      - name: Tests internal/auth
+        run: cd server && go test -v ./internal/auth/...
+
+      - name: Handler-Tests OIDC und Staff
+        run: cd server && go test -v ./internal/handler/ -run 'OIDC|OAuthEndpoints|Staff'
+
+      - name: govulncheck
+        run: |
+          cd server
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+  bauen:
+    name: bauen
+    needs: pruefen
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Kurze Kennung
+        id: vars
+        run: |
+          echo "short=$(echo '${{ github.sha }}' | cut -c1-7)" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Backend bauen und hochladen
+        id: backend
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/ghost7k/multica-backend:${{ env.RELEASE_TAG }}
+            ghcr.io/ghost7k/multica-backend:sha-${{ steps.vars.outputs.short }}
+          build-args: |
+            VERSION=${{ env.RELEASE_TAG }}
+            COMMIT=${{ github.sha }}
+            DATE=${{ steps.vars.outputs.date }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+
+      - name: Web bauen und hochladen
+        id: web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.web
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/ghost7k/multica-web:${{ env.RELEASE_TAG }}
+            ghcr.io/ghost7k/multica-web:sha-${{ steps.vars.outputs.short }}
+          build-args: |
+            REMOTE_API_URL=http://backend:8080
+            NEXT_PUBLIC_APP_VERSION=${{ env.RELEASE_TAG }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+      - name: Digests
+        run: |
+          echo "multica-backend ${{ env.RELEASE_TAG }} sha-${{ steps.vars.outputs.short }} ${{ steps.backend.outputs.digest }}"
+          echo "multica-web     ${{ env.RELEASE_TAG }} sha-${{ steps.vars.outputs.short }} ${{ steps.web.outputs.digest }}"
+          {
+            echo "### Images"
+            echo "- ghcr.io/ghost7k/multica-backend:${{ env.RELEASE_TAG }} / sha-${{ steps.vars.outputs.short }} @ ${{ steps.backend.outputs.digest }}"
+            echo "- ghcr.io/ghost7k/multica-web:${{ env.RELEASE_TAG }} / sha-${{ steps.vars.outputs.short }} @ ${{ steps.web.outputs.digest }}"
+          } >> "$GITHUB_STEP_SUMMARY"
